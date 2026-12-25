@@ -133,8 +133,13 @@ def arrangeByScripts(self):
     for r in self.routines:
         if not r.rules:
             continue
-        r.languages = r.rules[0].languages  # Guaranteed to be the same
+        if not r.languages:
+            # Hoist the rules' languages only if the routine has none of
+            # its own (#55); copy the list so resolving wildcards below
+            # does not mutate the rules' languages.
+            r.languages = list(r.rules[0].languages or [])
         if r.languages:
+            r.languages = list(r.languages)
             for ix, langpair in enumerate(r.languages):
                 if langpair[1] == "*":
                     r.languages[ix] = (langpair[0], "dflt")
