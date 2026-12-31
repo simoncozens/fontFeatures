@@ -38,6 +38,7 @@ class FeaParser:
         self.currentRoutine = None
         self.gensym = 1
         self.glyphmap = ()
+        self.default_language_systems: list[fontFeatures.ScriptLanguage] = []
         self.currentLanguage = None
         if font and not glyphNames:
             glyphNames = font.getGlyphOrder()
@@ -92,11 +93,13 @@ class FeaParser:
         if not name:
             self.currentRoutine.name = "unnamed_routine_%i" % self.gensym
             self.gensym = self.gensym + 1
-        self.currentRoutineFlag = 0
         if self.currentFeature:
             reference = self.ff.referenceRoutine(self.currentRoutine)
+            if not self.currentLanguage:
+                reference.languages = self.default_language_systems.copy()
             self.ff.addFeature(self.currentFeature, [reference])
         else:
+            self.currentRoutineFlag = 0
             self.ff.routines.append(self.currentRoutine)
 
     def start_lookup_block(self, location, name, use_extension=False):
@@ -104,6 +107,7 @@ class FeaParser:
 
     def start_feature(self, location, name, use_extension=False):
         self.currentFeature = name
+        self.currentRoutineFlag = 0
 
     def set_font_revision(self, location, revision):
         pass
@@ -115,11 +119,22 @@ class FeaParser:
         # XXX support this
         pass
 
+    def _current_language_system(self):
+        # Like feaLib, start a feature at the first declared pair in tag order.
+        systems = self.currentLanguage or self.default_language_systems
+        return min(systems) if systems else ("DFLT", "dflt")
+
     def set_script(self, location, script):
-        self.currentLanguage = [(script, "*")]
+        self.end_lookup_block()
+        if self._current_language_system() != (script, "dflt"):
+            self.currentRoutineFlag = 0
+        self.currentLanguage = [(script, "dflt")]
 
     def set_language(self, location, language, include_default, required):
-        self.currentLanguage = [(self.currentLanguage[0][0], language)]
+        self.end_lookup_block()
+        script, _ = self._current_language_system()
+        languages = [language] if isinstance(language, str) else language
+        self.currentLanguage = [(script, lang) for lang in dict.fromkeys(languages)]
 
     def add_single_subst(self, location, prefix, suffix, mapping, forceChain):
         self._start_routine_if_necessary(location)
@@ -332,15 +347,15 @@ class FeaParser:
     def set_lookup_flag(self, location, value, markAttach, markFilter):
         if self.currentRoutine and value == self.currentRoutineFlag:
             return
-        # If we're mid-feature, start a new routine here
-        if self.currentFeature:
+        # Defer the next feature lookup until its first rule establishes its scope.
+        if self.currentFeature and self.currentRoutine and self.currentRoutine.rules:
             self.end_lookup_block()
-            self._discard_empty_routine()
-            self._start_routine(location, None)
         self.currentRoutineFlag = value
 
     def add_language_system(self, location, script, language):
-        pass
+        pair = (script, language)
+        if pair not in self.default_language_systems:
+            self.default_language_systems.append(pair)
 
     def setElidedFallbackName(self, location, *args):
         pass
@@ -357,7 +372,7 @@ class FeaParser:
     def add_lookup_call(self, lookup_name):
         routine = self.ff.routineNamed(lookup_name)
         rr = fontFeatures.RoutineReference(name=lookup_name, routine=routine)
-        rr.languages = self.currentLanguage
+        rr.languages = list(self.currentLanguage or self.default_language_systems)
         if self.currentFeature:
             self._discard_empty_routine()
             self.ff.addFeature(self.currentFeature, [rr])
@@ -368,15 +383,13 @@ class FeaParser:
         if self.currentRoutine:
             for rule in self.currentRoutine.rules:
                 rule.flags = self.currentRoutineFlag
+            self.currentRoutine = None
 
     def end_feature(self):
         self._discard_empty_routine()
+        self.end_lookup_block()
         self.currentFeature = None
         self.currentLanguage = None
-        if self.currentRoutine:
-            for rule in self.currentRoutine.rules:
-                rule.flags = self.currentRoutineFlag
-            self.currentRoutine = None
 
     def _discard_empty_routine(self):
         if not self.currentFeature:

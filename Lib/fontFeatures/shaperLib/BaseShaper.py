@@ -7,7 +7,8 @@ from fontFeatures.shaperLib.Buffer import Buffer, BufferItem
 from copy import copy
 import unicodedata
 from youseedee import ucd_data
-from fontFeatures import RoutineReference
+from fontFeatures import RoutineReference, _language_system
+from fontTools.unicodedata import ot_tag_to_script, ot_tags_from_script
 
 
 def _is_default_ignorable(c):
@@ -159,13 +160,7 @@ class BaseShaper:
                         continue
 
                     routines = self.plan.fontfeatures.features[f]
-                    routines = [
-                        x.routine if isinstance(x, RoutineReference) else x
-                        for x in routines
-                    ]
-                    lookups.extend(
-                        [(routine, f) for routine in self._filter_by_lang(routines)]
-                    )
+                    lookups.extend((r, f) for r in self._filter_by_lang(routines))
                 self.plan.msg("Processing features: %s" % ",".join(stage))
                 for r, feature in lookups:
                     self.plan.msg(
@@ -187,24 +182,37 @@ class BaseShaper:
 
     def _filter_by_lang(self, routines):
         script = self.script_to_opentype.get(self.buffer.script, "DFLT")
-        s_l = self.plan.fontfeatures.scripts_and_languages
-        if (
-            not self.buffer.script
-            or len(s_l.values()) < 2
-            and (len(s_l.values()) == 0 or len(list(s_l.values())[0]) < 2)
-        ):
-            return routines  # !
+        systems = self.plan.fontfeatures.scripts_and_languages
+        if script.endswith("2") and script not in systems:
+            # Prefer the newer Indic and Myanmar tags when both are available.
+            tags = ot_tags_from_script(ot_tag_to_script(script))
+            script = next((tag for tag in tags if tag in systems), script)
         language = self.buffer.language or "dflt"
-        if script in s_l and (script, language) != ("DFLT", "dflt"):
-            return [
-                x for x in routines if x.languages and (script, language) in x.languages
-            ]
-        else:
-            return [
-                x
-                for x in routines
-                if not x.languages or ("DFLT", language) in x.languages
-            ]
+        # Pick the requested language when available, otherwise fall back to
+        # the script's default language, then the default script.
+        target = next(
+            (
+                (s, l)
+                for s in (script, "DFLT")
+                for l in (language, "dflt")
+                if l in systems.get(s, [])
+            ),
+            ("DFLT", "dflt"),
+        )
+        for entry in routines:
+            routine = entry.routine if isinstance(entry, RoutineReference) else entry
+            if not self.buffer.script or not systems:
+                yield routine
+                continue
+            languages = entry.languages or routine.languages
+            if not languages and routine.rules:
+                languages = routine.rules[0].languages
+            languages = languages or [("DFLT", "dflt")]
+            for pair in languages:
+                tag, lang = _language_system(pair)
+                if tag == target[0] and (lang == target[1] or pair[1] == "*"):
+                    yield routine
+                    break
 
     def delete_default_ignorables(self):
         """Remove all items from the buffer which are ignorable."""
