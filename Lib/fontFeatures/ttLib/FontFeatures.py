@@ -16,6 +16,7 @@ from fontTools.ttLib.tables import otTables
 from fontTools.ttLib import newTable
 from collections import OrderedDict
 from fontTools.varLib.varStore import OnlineVarStoreBuilder
+from fontFeatures import _language_system
 
 
 def buildBinaryFeatures(self, font, axes=[]):
@@ -144,12 +145,10 @@ def arrangeByScripts(self):
             r.languages = [("DFLT", "dflt")]
 
     self.hoist_languages()
-    script_lang_pairs = []
-    for script in self.scripts_and_languages.keys():
-        if (script, "dflt") not in script_lang_pairs:
-            script_lang_pairs.append((script, "dflt"))
-        for lang in self.scripts_and_languages[script]:
-            script_lang_pairs.append((script, lang))
+    # Only routine-level systems participate in expanding routine defaults.
+    # A language on a reference is local to that use of the lookup.
+    systems = {pair for r in self.routines for pair in r.languages or []}
+    script_lang_pairs = sorted(systems | {(script, "dflt") for script, _ in systems})
 
     the_big_map = OrderedDict()
 
@@ -170,8 +169,10 @@ def arrangeByScripts(self):
 
     for tag, routinereferences in self.features.items():
         for r in routinereferences:
-            for script, lang in r.routine.languages:
-                put_in_map_with_default(tag, script, lang, r)
+            register = put_in_map if r.languages else put_in_map_with_default
+            for pair in r.languages or r.routine.languages:
+                script, lang = _language_system(pair)
+                register(tag, script, lang, r)
     return the_big_map
 
 

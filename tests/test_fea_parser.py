@@ -139,3 +139,65 @@ def test_round_trip(s):
 # Mark to lig
 # Ignore pos
 # Languages
+
+
+def test_language_system_in_feature_file():
+    source = (
+        "languagesystem tml2 dflt; feature haln { sub ka virama by ka_halant; } haln;"
+    )
+    ff = FeaParser(source).parse()
+
+    assert ff.hasScriptSupport("tml2")
+    assert not ff.hasScriptSupport("DFLT")
+    assert FeaParser(ff.asFea()).parse().hasScriptSupport("tml2")
+
+
+def test_combining_features_keeps_default_scope_on_export():
+    unscoped = FeaParser("lookup L { sub a by b; } L; feature locl { lookup L; } locl;")
+    greek = FeaParser(
+        "languagesystem grek dflt; languagesystem grek ELL; "
+        "feature liga { sub c d by e; } liga;"
+    )
+    merged = unscoped.parse() + greek.parse()
+    reloaded = FeaParser(merged.asFea()).parse()
+    assert reloaded.features["locl"][0].languages == [("DFLT", "dflt")]
+
+
+def test_language_systems_survive_explicit_language_and_named_lookup():
+    source = """
+        languagesystem DFLT dflt;
+        languagesystem latn dflt;
+        languagesystem latn ROM;
+        lookup Alt { sub a by b; } Alt;
+        feature locl { script latn; language ROM; sub c by d; } locl;
+        feature salt { lookup Alt; } salt;
+    """
+    ff = FeaParser(source).parse()
+
+    assert ff.hasScriptSupport("DFLT")
+    assert ff.scripts_and_languages == {"DFLT": ["dflt"], "latn": ["dflt", "ROM "]}
+    assert ff.asFea().startswith("languagesystem DFLT dflt;")
+    assert len(ff.features["salt"]) == 1
+    assert ff.allRules()[-1].languages == [("latn", "ROM ")]
+
+
+@pytest.mark.parametrize(
+    "scope, expected, flags",
+    [
+        ("script grek; language ELL;", {"grek": ["ELL "]}, 0),
+        ("language ROM;", {"latn": ["ROM "]}, 8),
+        ("", {"latn": ["dflt"]}, 8),
+    ],
+)
+def test_language_system_after_lookupflag(scope, expected, flags):
+    source = (
+        "languagesystem latn dflt; "
+        f"feature locl {{ lookupflag IgnoreMarks; {scope} sub a by b; }} locl;"
+    )
+    ff = FeaParser(source).parse()
+    ff.hoist_languages()
+    assert ff.scripts_and_languages == expected
+    assert ff.allRules()[0].flags == flags
+    reloaded = FeaParser(ff.asFea()).parse()
+    reloaded.hoist_languages()
+    assert reloaded.scripts_and_languages == expected

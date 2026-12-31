@@ -1,5 +1,6 @@
 # Code for converting a FontFeatures object into feaLib statements
 import fontTools.feaLib.ast as feaast
+from fontFeatures import _language_system
 from fontFeatures.feaLib.Routine import lookup_type
 import copy
 
@@ -7,13 +8,19 @@ import copy
 def add_language_system_statements(self, ff) -> None:
     self.hoist_languages()
 
-    total_languages = sum([len(x) for x in self.scripts_and_languages.values()])
-
-    if total_languages < 2:
+    # aalt and size can only be scoped by top-level declarations.
+    scope = {
+        _language_system(pair)
+        for tag in ("aalt", "size")
+        for ref in self.features.get(tag, [])
+        for pair in ref.languages or ref.routine.languages or []
+    }
+    if not scope and sum(map(len, self.scripts_and_languages.values())) < 2:
         return
-    for s, entry in self.scripts_and_languages.items():
-        for lang in entry:
-            ff.statements.append(feaast.LanguageSystemStatement(s, lang))
+    for script, languages in self.scripts_and_languages.items():
+        for lang in languages:
+            if not scope or (script, lang) in scope:
+                ff.statements.append(feaast.LanguageSystemStatement(script, lang))
 
 
 def asFea(self, **kwargs) -> str:
@@ -70,6 +77,7 @@ def asFeaAST(self, do_gdef=True) -> feaast.FeatureFile:
     ff = feaast.FeatureFile()
 
     add_language_system_statements(self, ff)
+    has_declarations = bool(ff.statements)
 
     if do_gdef:
         add_gdef(self, ff)
@@ -119,25 +127,6 @@ def asFeaAST(self, do_gdef=True) -> feaast.FeatureFile:
         if r.rules and not r.languages:
             r.languages = r.rules[0].languages
 
-    for k, v in self.features.items():
-        # Similarly split routines with multiple languages
-        references = []
-        for reference in v:
-            routine = reference.routine
-            if len(routine.languages or []) > 1:
-                for language in routine.languages:
-                    # This is wrong. It should really be a new reference to the
-                    # same routine. But this will do for now.
-                    newreference = copy.copy(reference)
-                    newreference.languages = [language]
-                    references.append(newreference)
-            else:
-                references.append(reference)
-                reference.languages = routine.languages
-        self.features[k] = references
-        # Order the arranged routines by language
-        # new_references = list(sorted(v, key=lambda x: tuple(x.routine.languages or [])))
-
     # Next, we'll ensure that all chaining lookups are resolved and in the right order
     newRoutines = [self.routines[i] for i in reorderAndResolve(self)]
 
@@ -160,16 +149,23 @@ def asFeaAST(self, do_gdef=True) -> feaast.FeatureFile:
         if k.rules:
             ff.statements.append(k.asFeaAST())
 
-    for k, v in self.features.items():
-        for routine in v:
-            # Putting each routine in its own feature saves problems...
-            lang = routine.languages
-            f = feaast.FeatureBlock(k)
-            if lang:
-                f.statements.append(feaast.ScriptStatement(lang[0][0]))
-                f.statements.append(feaast.LanguageStatement("%4s" % lang[0][1]))
-            f.statements.append(routine.asFeaAST(expand=k == "aalt"))
-            ff.statements.append(f)
+    for tag, references in self.features.items():
+        for ref in references:
+            # Split the output into blocks, not the references in the model.
+            languages = ref.languages or ref.routine.languages
+            if tag in ("aalt", "size"):
+                languages = None
+            elif not languages and has_declarations:
+                # Another input's declarations must not capture this feature.
+                languages = [("DFLT", "dflt")]
+            for pair in languages or [None]:
+                block = feaast.FeatureBlock(tag)
+                if pair:
+                    script, lang = _language_system(pair)
+                    block.statements.append(feaast.ScriptStatement(script))
+                    block.statements.append(feaast.LanguageStatement("%4s" % lang))
+                block.statements.append(ref.asFeaAST(expand=tag == "aalt"))
+                ff.statements.append(block)
     return ff
 
 

@@ -78,6 +78,12 @@ Lookup = Union["Routine", "RoutineReference"]
 RuleT = TypeVar("RuleT", bound="Rule")
 
 
+def _language_system(pair: ScriptLanguage) -> ScriptLanguage:
+    """Resolve wildcard tags to their OpenType defaults."""
+    script, lang = pair
+    return ("DFLT" if script == "*" else script, "dflt" if lang == "*" else lang)
+
+
 class FontFeatures:
     """An object representing the layout rules in a font.
 
@@ -249,19 +255,28 @@ class FontFeatures:
     def hoist_languages(self) -> None:
         """Sort routines into scripts and languages and resolve wildcards."""
         scripts: Dict[str, List[str]] = {}
-        count = 0
 
         def add_language(pair: ScriptLanguage) -> None:
-            nonlocal count
-            script, lang = pair
-            if lang == "*":
-                return
+            script, lang = _language_system(pair)
             languages = scripts.setdefault(script, [])
             if lang not in languages:
-                count = count + 1
                 languages.append(lang)
 
+        scoped = set()
+        unscoped = set()
+        for references in self.features.values():
+            for reference in references:
+                if reference.languages:
+                    scoped.add(reference.routine)
+                    for pair in reference.languages:
+                        add_language(pair)
+                else:
+                    unscoped.add(reference.routine)
+
         for k in self.routines:
+            # A routine's fallback does not apply when all its uses are scoped.
+            if k in scoped and k not in unscoped:
+                continue
             if k.languages:
                 for lang in k.languages:
                     add_language(lang)
@@ -270,11 +285,11 @@ class FontFeatures:
                     for lang in r.languages or []:
                         add_language(lang)
 
-        # if count > 0 and not "DFLT" in scripts:
-        #     scripts["DFLT"] = []
-        #     scripts.move_to_end("DFLT", last=False)
-        # if count > 0 and not "dflt" in scripts["DFLT"]:
-        #     scripts["DFLT"].insert(0, "dflt")
+        # AFDKO 4.b.i requires DFLT first, starting with dflt if present.
+        if "DFLT" in scripts:
+            defaults = scripts.pop("DFLT")
+            defaults.sort(key=lambda lang: lang != "dflt")
+            scripts = {"DFLT": defaults, **scripts}
 
         self.scripts_and_languages = scripts
 
@@ -434,7 +449,11 @@ class FontFeatures:
             if lookup == routine or (
                 isinstance(lookup, RoutineReference) and lookup.routine == routine
             ):
-                newlist.extend(RoutineReference(routine=r) for r in allroutines)
+                for r in allroutines:
+                    reference = RoutineReference(routine=r)
+                    if isinstance(lookup, RoutineReference) and lookup.languages:
+                        reference.languages = lookup.languages.copy()
+                    newlist.append(reference)
             else:
                 newlist.append(lookup)
         return newlist

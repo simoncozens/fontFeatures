@@ -169,6 +169,60 @@ def test_script_language_split():
 </LookupList>"""
 
 
+def _gsub_features_by_language(ff):
+    tt = TTFont()
+    tt.setGlyphOrder([".notdef", "a", "b", "c", "d", "e"])
+    ff.buildBinaryFeatures(tt)
+
+    table = tt["GSUB"].table
+    systems = {}
+    for record in table.ScriptList.ScriptRecord:
+        script = record.Script
+        languages = [(r.LangSysTag, r.LangSys) for r in script.LangSysRecord]
+        if script.DefaultLangSys:
+            languages.append(("dflt", script.DefaultLangSys))
+        for language, langsys in languages:
+            systems[record.ScriptTag, language] = [
+                table.FeatureList.FeatureRecord[i].FeatureTag
+                for i in langsys.FeatureIndex
+            ]
+    return systems
+
+
+def test_language_system_in_binary():
+    source = "languagesystem tml2 dflt; feature haln { sub a b by c; } haln;"
+    ff = FeaParser(source).parse()
+    assert _gsub_features_by_language(ff) == {("tml2", "dflt"): ["haln"]}
+    assert not ff.hasScriptSupport("DFLT")
+
+
+def test_language_system_on_reference_with_wildcard():
+    ff = FeaParser("feature locl { sub a by b; } locl;").parse()
+    ff.features["locl"][0].languages = [("grek", "*")]
+    assert _gsub_features_by_language(ff) == {("grek", "dflt"): ["locl"]}
+
+
+def test_language_system_does_not_expand_to_unrelated_features():
+    source = """
+        languagesystem DFLT dflt;
+        feature locl { script latn; language ROM; sub a by b; } locl;
+        feature liga { sub c d by e; } liga;
+    """
+    assert _gsub_features_by_language(FeaParser(source).parse()) == {
+        ("DFLT", "dflt"): ["liga"],
+        ("latn", "ROM "): ["locl"],
+    }
+
+
+def test_combining_features_preserves_implicit_default():
+    unscoped = FeaParser("feature liga { sub a b by c; } liga;").parse()
+    greek = FeaParser("languagesystem grek dflt; feature calt { sub d by e; } calt;")
+    assert _gsub_features_by_language(unscoped + greek.parse()) == {
+        ("DFLT", "dflt"): ["liga"],
+        ("grek", "dflt"): ["calt"],
+    }
+
+
 def test_different_sub_types():
     parser = FeaParser("""
 lookup single { sub a by b; } single;
