@@ -545,3 +545,21 @@ lookup chain2 { pos a' lookup single b; } chain2;
     </ChainContextPos>
   </Lookup>
 </LookupList>"""
+
+
+def test_build_binary_features_keeps_routine_languages():
+    # Issue #55: building binary features must not rewrite the
+    # routine's script/language or change later asFea() output.
+    def make():
+        f = FontFeatures()
+        r = Routine(
+            languages=[("taml", "dflt")],
+            rules=[Substitution([["A"]], [["A"]])],
+        )
+        f.addFeature("akhn", [r])
+        return f
+
+    built, plain = make(), make()
+    built.buildBinaryFeatures(TTFont("fonts/Roboto-Regular.ttf"))
+    assert built.asFea() == plain.asFea()
+    assert built.routines[0].languages == [("taml", "dflt")]
