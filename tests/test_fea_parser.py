@@ -135,6 +135,55 @@ def test_round_trip(s):
     assertSufficientlyEqual(parser.ff.asFea(), s)
 
 
+MARK_FEA = r"""
+languagesystem DFLT dflt;
+
+@BASE = [alice bob];
+@MARKS = [john paul ringo];
+
+table GDEF {
+    GlyphClassDef @BASE, [], @MARKS, [];
+} GDEF;
+
+markClass john <anchor 230 1350> @beatles;
+markClass [paul ringo] <anchor 0 1350> @beatles;
+
+lookup MarkToBaseTest {
+    pos base alice
+        <anchor 260 1330> mark @beatles;
+    pos base bob
+        <anchor 760 1330> mark @beatles;
+} MarkToBaseTest;
+
+feature mark {
+    lookup MarkToBaseTest;
+} mark;
+""".lstrip()
+
+
+def test_mark_base_pos_uses_markclass_name_and_definition_anchors():
+    # Regression test for #68: the mark class name was used for both the
+    # base and mark names, doubling it on output, and every glyph in the
+    # mark class got each definition's anchor.
+    parser = FeaParser(
+        MARK_FEA, glyphNames=["alice", "bob", "john", "paul", "ringo"]
+    )
+    parser.parse()
+    assert len(parser.ff.routines) == 1
+    found_anchors = set()
+    for rule in parser.ff.routines[0].rules:
+        assert "@beatles;" in rule.asFea()
+        found_anchors |= set(rule.bases.items())
+        found_anchors |= set(rule.marks.items())
+    assert found_anchors == {
+        ("alice", (260, 1330)),
+        ("bob", (760, 1330)),
+        ("john", (230, 1350)),
+        ("paul", (0, 1350)),
+        ("ringo", (0, 1350)),
+    }
+
+
 # Mark to mark
 # Mark to lig
 # Ignore pos

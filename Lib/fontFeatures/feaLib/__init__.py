@@ -311,9 +311,10 @@ class FeaParser:
                 s = fontFeatures.Attachment(
                     base_name=markclass.name,
                     mark_name=markclass.name,
+                    fullname=markclass.name,
                     bases={g: (baseanchor.x, baseanchor.y) for g in bases},
                     marks={
-                        g: (markanchor.x, markanchor.y) for g in markclass.glyphs.keys()
+                        g: (markanchor.x, markanchor.y) for g in definition.glyphSet()
                     },
                     address=location,
                     languages=self.currentLanguage,
